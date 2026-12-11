@@ -285,6 +285,38 @@ async def get_last_interaction(contact_id: Union[int, str], account: Optional[st
         return log_and_format_error("get_last_interaction", e, contact_id=contact_id)
 
 
+async def _input_user_for_id(
+    cl, user_id: int, chat_id: Optional[Union[int, str]], message_id: Optional[int]
+):
+    """InputUser for a user ID: from one of their messages in a chat, or from the entity cache.
+
+    Telegram needs the user's access hash to add a contact. A user with no username
+    and no phone can still be reached through a message they sent in a shared chat;
+    the message's sender must be that same user, so a wrong pair is refused.
+    """
+    if chat_id is not None and message_id is not None:
+        chat = await resolve_entity(chat_id, cl)
+        msg = await cl.get_messages(chat, ids=int(message_id))
+        if not msg:
+            raise ValueError(f"Message {message_id} not found in chat {chat_id}.")
+        sender_id = getattr(msg, "sender_id", None)
+        if sender_id is None or int(sender_id) != int(user_id):
+            raise ValueError(
+                f"Message {message_id} was sent by {sender_id}, not by user {user_id}."
+            )
+        input_sender = await msg.get_input_sender()
+        if input_sender is None:
+            raise ValueError(f"Could not read the sender of message {message_id}.")
+        return utils.get_input_user(input_sender)
+    try:
+        return utils.get_input_user(await cl.get_input_entity(int(user_id)))
+    except (ValueError, TypeError) as exc:
+        raise ValueError(
+            f"User {user_id} is not known to this session. Pass chat_id and message_id of a "
+            "message they sent in a shared chat."
+        ) from exc
+
+
 @mcp.tool(
     annotations=ToolAnnotations(
         title="Add Contact", openWorldHint=True, destructiveHint=True, idempotentHint=True
@@ -297,6 +329,9 @@ async def add_contact(
     first_name: str = "",
     last_name: str = "",
     username: Optional[str] = None,
+    user_id: Optional[Union[int, str]] = None,
+    chat_id: Optional[Union[int, str]] = None,
+    message_id: Optional[int] = None,
 ) -> str:
     """
     Add a new contact to your Telegram account.
@@ -305,9 +340,15 @@ async def add_contact(
         first_name: The contact's first name.
         last_name: The contact's last name (optional).
         username: The Telegram username (without @). Use this for adding contacts without phone numbers.
+        user_id: The contact's Telegram user ID. Use this for people with no username and no
+            known phone number.
+        chat_id: With user_id: a chat (group) where this user sent a message.
+        message_id: With user_id and chat_id: the ID of a message this user sent there. The
+            message's sender must be user_id, otherwise nothing is added.
 
-    Note: Either phone or username must be provided. If username is provided, the function will resolve it
-    and add the contact using contacts.addContact API (which supports adding contacts without phone numbers).
+    Note: Provide one of phone, username or user_id. With user_id, pass chat_id and message_id
+    unless this session already knows the user; the contact is added with contacts.addContact
+    without a phone number.
     """
     try:
         cl = get_client(account)
@@ -316,9 +357,34 @@ async def add_contact(
         phone = phone or ""
         username = username or ""
 
+        if user_id not in (None, ""):
+            try:
+                uid = int(user_id)
+            except (TypeError, ValueError):
+                return "Error: user_id must be a number."
+            if (chat_id is None) != (message_id is None):
+                return "Error: chat_id and message_id must be given together."
+            try:
+                input_user = await _input_user_for_id(cl, uid, chat_id, message_id)
+                result = await cl(
+                    functions.contacts.AddContactRequest(
+                        id=input_user,
+                        first_name=first_name,
+                        last_name=last_name,
+                        phone="",
+                    )
+                )
+            except ValueError as ve:
+                return f"Error: {ve}"
+            except Exception as id_e:
+                logger.exception(f"add_contact (user id) failed (user_id={uid})")
+                return log_and_format_error("add_contact", id_e, user_id=uid)
+            suffix = "" if getattr(result, "updates", None) else " (no updates returned)"
+            return f"Contact {first_name} {last_name} (id {uid}) added successfully{suffix}."
+
         # Validate that at least one identifier is provided
         if not phone and not username:
-            return "Error: Either phone or username must be provided."
+            return "Error: Either phone, username or user_id must be provided."
 
         # If username is provided, use it for username-based contact addition
         if username:
