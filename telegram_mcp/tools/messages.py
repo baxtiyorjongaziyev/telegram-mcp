@@ -1504,36 +1504,53 @@ async def create_poll(
                 return f"Invalid close_date format. Use YYYY-MM-DD HH:MM:SS format."
 
         # Create the poll using InputMediaPoll with SendMediaRequest
+        from telethon.errors import RPCError
+        from telethon.tl import types as tl_types
         from telethon.tl.types import InputMediaPoll, Poll, PollAnswer, TextWithEntities
         import random
 
-        poll = Poll(
-            id=random.randint(0, 2**63 - 1),
-            hash=0,
-            question=TextWithEntities(text=question, entities=[]),
-            answers=[
-                PollAnswer(text=TextWithEntities(text=option, entities=[]), option=str(i).encode())
-                for i, option in enumerate(options)
-            ],
-            multiple_choice=multiple_choice,
-            quiz=quiz_mode,
-            public_voters=public_votes,
-            close_date=close_date_obj,
-        )
+        def _text(option):
+            return TextWithEntities(text=str(option), entities=[])
 
-        result = await cl(
-            functions.messages.SendMediaRequest(
-                peer=entity,
-                media=InputMediaPoll(
-                    poll=poll,
-                    correct_answers=[correct_option - 1] if quiz_mode else None,
-                    solution=explanation if quiz_mode and explanation else None,
-                    solution_entities=[] if quiz_mode and explanation else None,
-                ),
-                message="",
-                random_id=random.randint(0, 2**63 - 1),
+        # Current layers take inputPollAnswer (the server assigns option ids);
+        # older ones take pollAnswer with a client-chosen id.
+        builders = []
+        if hasattr(tl_types, "InputPollAnswer"):
+            builders.append(lambda i, option: tl_types.InputPollAnswer(text=_text(option)))
+        builders.append(lambda i, option: PollAnswer(text=_text(option), option=str(i).encode()))
+
+        last_error = None
+        for build in builders:
+            poll = Poll(
+                id=random.randint(0, 2**63 - 1),
+                hash=0,
+                question=TextWithEntities(text=question, entities=[]),
+                answers=[build(i, option) for i, option in enumerate(options)],
+                multiple_choice=multiple_choice,
+                quiz=quiz_mode,
+                public_voters=public_votes,
+                close_date=close_date_obj,
             )
-        )
+            try:
+                await cl(
+                    functions.messages.SendMediaRequest(
+                        peer=entity,
+                        media=InputMediaPoll(
+                            poll=poll,
+                            correct_answers=[correct_option - 1] if quiz_mode else None,
+                            solution=explanation if quiz_mode and explanation else None,
+                            solution_entities=[] if quiz_mode and explanation else None,
+                        ),
+                        message="",
+                        random_id=random.randint(0, 2**63 - 1),
+                    )
+                )
+                last_error = None
+                break
+            except RPCError as e:
+                last_error = e
+        if last_error is not None:
+            raise last_error
 
         return f"Poll created successfully in chat {chat_id}."
     except Exception as e:
