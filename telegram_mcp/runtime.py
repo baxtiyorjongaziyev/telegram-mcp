@@ -9,7 +9,7 @@ import logging
 import mimetypes
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import List, Dict, Optional, Union, Any
+from typing import List, Dict, Optional, Union, Any, get_args
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -1170,6 +1170,61 @@ def _configure_allowed_roots_from_cli(argv: Optional[List[str]] = None) -> None:
 
     global SERVER_ALLOWED_ROOTS
     SERVER_ALLOWED_ROOTS = _dedupe_paths(resolved_roots)
+
+
+# A channel posting in the rich (block) format leaves msg.message empty and
+# carries every word as page blocks, so reading only msg.message shows "[empty]".
+_RICH_TEXT_TYPES = tuple(get_args(types.TypeRichText))
+_RICH_TEXT_FIELDS = ("texts", "text", "alt", "source")
+_PAGE_TEXT_FIELDS = (
+    "title", "subtitle", "author", "text", "caption", "credit",
+    "items", "blocks", "rows", "articles",
+)
+
+
+def rich_text_to_str(node) -> str:
+    """Flatten one RichText node into plain text."""
+    if node is None:
+        return ""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, (list, tuple)):
+        return "".join(rich_text_to_str(item) for item in node)
+    for field in _RICH_TEXT_FIELDS:
+        value = getattr(node, field, None)
+        if value is not None:
+            return rich_text_to_str(value)
+    return ""
+
+
+def _page_lines(node) -> List[str]:
+    """Text lines carried by a page block, list item, table row or caption."""
+    if node is None or isinstance(node, (str, bytes, int, float, bool)):
+        return []
+    if isinstance(node, (list, tuple)):
+        return [line for item in node for line in _page_lines(item)]
+    if isinstance(node, _RICH_TEXT_TYPES):
+        text = rich_text_to_str(node).strip()
+        return [text] if text else []
+    cells = getattr(node, "cells", None)
+    if cells is not None:
+        row = " | ".join(line for cell in cells for line in _page_lines(cell))
+        return [row] if row else []
+    return [line for f in _PAGE_TEXT_FIELDS for line in _page_lines(getattr(node, f, None))]
+
+
+def rich_message_text(msg) -> str:
+    """Plain text of a rich (block-format) message, "" when there is none."""
+    blocks = getattr(getattr(msg, "rich_message", None), "blocks", None)
+    if not blocks:
+        return ""
+    paragraphs = ("\n".join(_page_lines(block)) for block in blocks)
+    return "\n\n".join(p for p in paragraphs if p)
+
+
+def message_text(msg) -> str:
+    """msg.message, or the text of its rich blocks when .message is empty."""
+    return getattr(msg, "message", None) or rich_message_text(msg)
 
 
 # Re-export shared runtime names for tool modules that use star imports.

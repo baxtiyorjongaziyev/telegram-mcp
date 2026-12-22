@@ -106,7 +106,7 @@ def message_to_dict(msg) -> dict:
     if getattr(msg, "out", False):
         d["out"] = True
 
-    text = sanitize_user_content(msg.message) if getattr(msg, "message", None) else ""
+    text = sanitize_user_content(message_text(msg)) if message_text(msg) else ""
     if text:
         d["text"] = text
 
@@ -213,7 +213,7 @@ def format_message_line(msg) -> str:
     if engagement_info:
         parts.append(engagement_info)
 
-    raw = sanitize_user_content(msg.message) if getattr(msg, "message", None) else ""
+    raw = sanitize_user_content(message_text(msg)) if message_text(msg) else ""
     safe_text = raw.replace("\n", "\\n") if raw else "[empty]"
     return " | ".join(parts) + f" | Message: {safe_text}"
 
@@ -777,7 +777,7 @@ async def list_messages(
                 "id": msg.id,
                 "sender": get_sender_info(msg),
                 "date": msg.date,
-                "text": sanitize_user_content(msg.message),
+                "text": sanitize_user_content(message_text(msg)),
             }
             grouped_id = getattr(msg, "grouped_id", None)
             if grouped_id is not None:
@@ -843,7 +843,7 @@ async def get_message_context(
                 "sender": sender_name,
                 "date": msg.date,
                 "is_target": msg.id == message_id,
-                "text": sanitize_user_content(msg.message),
+                "text": sanitize_user_content(message_text(msg)),
             }
             if getattr(msg, "sender_id", None):
                 record["sender_id"] = msg.sender_id
@@ -862,7 +862,7 @@ async def get_message_context(
                     if replied_msg:
                         replied_record = {
                             "sender": get_sender_name(replied_msg),
-                            "text": sanitize_user_content(replied_msg.message),
+                            "text": sanitize_user_content(message_text(replied_msg)),
                         }
                         if getattr(replied_msg, "sender_id", None):
                             replied_record["sender_id"] = replied_msg.sender_id
@@ -1315,7 +1315,7 @@ async def search_messages(
                 "id": msg.id,
                 "sender": get_sender_info(msg),
                 "date": msg.date,
-                "text": sanitize_user_content(msg.message),
+                "text": sanitize_user_content(message_text(msg)),
             }
             if msg.reply_to and msg.reply_to.reply_to_msg_id:
                 record["reply_to"] = msg.reply_to.reply_to_msg_id
@@ -1365,7 +1365,7 @@ async def search_global(
                     "id": msg.id,
                     "sender": get_sender_info(msg),
                     "date": msg.date,
-                    "text": sanitize_user_content(msg.message),
+                    "text": sanitize_user_content(message_text(msg)),
                 }
             )
 
@@ -1431,7 +1431,7 @@ async def get_pinned_messages(chat_id: Union[int, str], account: str = None) -> 
                 "id": msg.id,
                 "sender": get_sender_info(msg),
                 "date": msg.date,
-                "text": sanitize_user_content(msg.message),
+                "text": sanitize_user_content(message_text(msg)),
             }
             if msg.reply_to and msg.reply_to.reply_to_msg_id:
                 record["reply_to"] = msg.reply_to.reply_to_msg_id
@@ -1456,6 +1456,8 @@ async def create_poll(
     public_votes: bool = True,
     close_date: str = None,
     account: str = None,
+    correct_option: int = None,
+    explanation: str = None,
 ) -> str:
     """
     Create a poll in a chat using Telegram's native poll feature.
@@ -1468,8 +1470,22 @@ async def create_poll(
         quiz_mode: Whether this is a quiz (has correct answer)
         public_votes: Whether votes are public
         close_date: Optional close date in ISO format (YYYY-MM-DD HH:MM:SS)
+        correct_option: Required with quiz_mode: number of the correct option,
+            counted from 1 in the order of `options`
+        explanation: Optional text (max 200 chars) shown to a user who picks
+            a wrong option in a quiz
     """
     try:
+        if quiz_mode:
+            if multiple_choice:
+                return "Error: A quiz cannot be multiple choice."
+            if not isinstance(correct_option, int) or not 1 <= correct_option <= len(options):
+                return "Error: quiz_mode needs correct_option, counted from 1 in the order of options."
+            if explanation and len(explanation) > 200:
+                return "Error: explanation can have at most 200 characters."
+        elif correct_option is not None or explanation:
+            return "Error: correct_option and explanation need quiz_mode=true."
+
         cl = get_client(account)
         entity = await resolve_entity(chat_id, cl)
 
@@ -1488,30 +1504,53 @@ async def create_poll(
                 return f"Invalid close_date format. Use YYYY-MM-DD HH:MM:SS format."
 
         # Create the poll using InputMediaPoll with SendMediaRequest
+        from telethon.errors import RPCError
+        from telethon.tl import types as tl_types
         from telethon.tl.types import InputMediaPoll, Poll, PollAnswer, TextWithEntities
         import random
 
-        poll = Poll(
-            id=random.randint(0, 2**63 - 1),
-            question=TextWithEntities(text=question, entities=[]),
-            answers=[
-                PollAnswer(text=TextWithEntities(text=option, entities=[]), option=bytes([i]))
-                for i, option in enumerate(options)
-            ],
-            multiple_choice=multiple_choice,
-            quiz=quiz_mode,
-            public_voters=public_votes,
-            close_date=close_date_obj,
-        )
+        def _text(option):
+            return TextWithEntities(text=str(option), entities=[])
 
-        result = await cl(
-            functions.messages.SendMediaRequest(
-                peer=entity,
-                media=InputMediaPoll(poll=poll),
-                message="",
-                random_id=random.randint(0, 2**63 - 1),
+        # Current layers take inputPollAnswer (the server assigns option ids);
+        # older ones take pollAnswer with a client-chosen id.
+        builders = []
+        if hasattr(tl_types, "InputPollAnswer"):
+            builders.append(lambda i, option: tl_types.InputPollAnswer(text=_text(option)))
+        builders.append(lambda i, option: PollAnswer(text=_text(option), option=str(i).encode()))
+
+        last_error = None
+        for build in builders:
+            poll = Poll(
+                id=random.randint(0, 2**63 - 1),
+                hash=0,
+                question=TextWithEntities(text=question, entities=[]),
+                answers=[build(i, option) for i, option in enumerate(options)],
+                multiple_choice=multiple_choice,
+                quiz=quiz_mode,
+                public_voters=public_votes,
+                close_date=close_date_obj,
             )
-        )
+            try:
+                await cl(
+                    functions.messages.SendMediaRequest(
+                        peer=entity,
+                        media=InputMediaPoll(
+                            poll=poll,
+                            correct_answers=[correct_option - 1] if quiz_mode else None,
+                            solution=explanation if quiz_mode and explanation else None,
+                            solution_entities=[] if quiz_mode and explanation else None,
+                        ),
+                        message="",
+                        random_id=random.randint(0, 2**63 - 1),
+                    )
+                )
+                last_error = None
+                break
+            except RPCError as e:
+                last_error = e
+        if last_error is not None:
+            raise last_error
 
         return f"Poll created successfully in chat {chat_id}."
     except Exception as e:
