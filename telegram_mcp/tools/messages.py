@@ -1512,7 +1512,7 @@ async def create_poll(
             hash=0,
             question=TextWithEntities(text=question, entities=[]),
             answers=[
-                PollAnswer(text=TextWithEntities(text=option, entities=[]), option=bytes([i]))
+                PollAnswer(text=TextWithEntities(text=option, entities=[]), option=str(i).encode())
                 for i, option in enumerate(options)
             ],
             multiple_choice=multiple_choice,
