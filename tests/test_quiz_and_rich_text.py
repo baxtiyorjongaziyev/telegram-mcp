@@ -37,7 +37,9 @@ def client(monkeypatch):
 
 
 async def _poll(**kwargs):
-    return await messages.create_poll(chat_id=-1001, question="Q?", options=["a", "b", "c"], **kwargs)
+    return await messages.create_poll(
+        chat_id=-1001, question="Q?", options=["a", "b", "c"], **kwargs
+    )
 
 
 @pytest.mark.asyncio
@@ -67,7 +69,9 @@ def test_rich_post_reads_as_text():
     rich = t.RichMessage(
         blocks=[
             t.PageBlockHeading2(text=t.TextBold(text=t.TextPlain("Title"))),
-            t.PageBlockParagraph(text=t.TextConcat(texts=[t.TextPlain("one "), t.TextPlain("two")])),
+            t.PageBlockParagraph(
+                text=t.TextConcat(texts=[t.TextPlain("one "), t.TextPlain("two")])
+            ),
         ],
         photos=[],
         documents=[],
