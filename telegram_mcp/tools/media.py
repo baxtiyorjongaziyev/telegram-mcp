@@ -173,7 +173,6 @@ async def download_media(
     except Exception as e:
         return log_and_format_error(
             "download_media",
-            "read_photo",
             e,
             chat_id=chat_id,
             message_id=message_id,
@@ -243,7 +242,7 @@ async def read_photo(
             type="image",
             data=base64.b64encode(data).decode("ascii"),
             mimeType="image/jpeg",
-            annotations=Annotations(audience=["user"]),
+            annotations=Annotations(audience=["assistant", "user"]),
         )
     except _PhotoTooLarge:
         return "Photo too large for inline reading (4 MiB maximum)."

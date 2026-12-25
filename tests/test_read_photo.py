@@ -120,3 +120,27 @@ async def test_disappearing_photo_not_downloaded(setup):
     cl = setup(SimpleNamespace(media=types.MessageMediaPhoto(ttl_seconds=5), noforwards=False))
     result = await media.read_photo(chat_id=-1001234567890, message_id=108)
     assert "disappearing" in result.lower() and cl.downloads == 0
+
+
+@pytest.mark.asyncio
+async def test_existing_download_error_passes_exception_not_tool_name(setup, monkeypatch):
+    setup()
+    error = RuntimeError("synthetic download failure")
+
+    async def fail(*args, **kwargs):
+        raise error
+
+    def format_error(function_name, exception, **kwargs):
+        assert function_name == "download_media" and exception is error
+        return "safe error"
+
+    monkeypatch.setattr(media, "resolve_entity", fail)
+    monkeypatch.setattr(media, "log_and_format_error", format_error)
+    assert await media.download_media(chat_id=-1001234567890, message_id=108) == "safe error"
+
+
+@pytest.mark.asyncio
+async def test_image_is_intended_for_assistant_analysis(setup):
+    setup()
+    result = await media.read_photo(chat_id=-1001234567890, message_id=108)
+    assert "assistant" in result.annotations.audience
