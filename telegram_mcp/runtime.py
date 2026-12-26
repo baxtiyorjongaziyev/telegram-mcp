@@ -1177,8 +1177,16 @@ def _configure_allowed_roots_from_cli(argv: Optional[List[str]] = None) -> None:
 _RICH_TEXT_TYPES = tuple(get_args(types.TypeRichText))
 _RICH_TEXT_FIELDS = ("texts", "text", "alt", "source")
 _PAGE_TEXT_FIELDS = (
-    "title", "subtitle", "author", "text", "caption", "credit",
-    "items", "blocks", "rows", "articles",
+    "title",
+    "subtitle",
+    "author",
+    "text",
+    "caption",
+    "credit",
+    "items",
+    "blocks",
+    "rows",
+    "articles",
 )
 
 
