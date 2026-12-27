@@ -339,6 +339,8 @@ bypassing the proxy.
 
 File-path tools are disabled until allowed roots are configured. This affects tools such as `send_file`, `download_media`, `upload_file`, `send_voice`, `send_sticker`, `set_profile_photo`, and `edit_chat_photo`.
 
+For visual analysis of ordinary Telegram photos, use `read_photo(chat_id, message_id)` instead. It returns a JPEG image as MCP image content (up to 4 MiB) using only memory. It accepts no local file path, requires access to the selected chat/message, rejects protected or disappearing media, and does not change or weaken file-path Roots checks. In multi-account deployments select the account explicitly.
+
 Allowed roots can come from:
 
 - Server CLI arguments, used as a fallback.

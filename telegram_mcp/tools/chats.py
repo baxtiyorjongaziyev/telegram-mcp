@@ -658,7 +658,7 @@ async def get_chat(chat_id: Union[int, str], account: str = None) -> str:
                     record["last_message"] = {
                         "sender": sender_name,
                         "date": last_msg.date,
-                        "text": sanitize_user_content(last_msg.message),
+                        "text": sanitize_user_content(message_text(last_msg)),
                     }
         except Exception as diag_ex:
             logger.warning(f"Could not get dialog info for {chat_id}: {diag_ex}")
