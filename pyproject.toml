@@ -70,7 +70,7 @@ exclude = [
 
 [dependency-groups]
 dev = [
-    "black>=25.9.0",
+    "black>=26.10.1",
     "flake8>=7.3.0",
     "pre-commit>=4.6.0",
     "pytest>=9.0.2",
